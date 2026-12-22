@@ -100,6 +100,10 @@
   .chip button:focus-visible{outline:2px solid #fff;outline-offset:-3px}
   .findask{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
   .findcard{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;text-align:start;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+  .stepper{display:inline-flex;direction:ltr;align-items:center;gap:4px;background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:3px}
+  .stepper button{width:44px;height:44px;border:0;border-radius:50%;background:var(--accent);color:#fff;font-size:24px;font-weight:700;line-height:1;cursor:pointer;touch-action:manipulation}
+  .stepper button[aria-disabled=true]{opacity:.35;cursor:not-allowed}
+  .stepper output{min-width:44px;text-align:center;font-size:20px;font-weight:700;color:var(--txt)}
   .findcard .s{font-size:14px;font-weight:700;color:var(--txt)}.findcard .t{font-size:12px;margin-top:2px}
 </style>
 </head>
@@ -235,9 +239,10 @@
   <div class="card">
     <div class="hdr">מצא לי את המקומות הכי טובים</div>
     <div class="row">
-      <div class="seg" id="peopleseg" role="group" aria-label="מספר אנשים">
-        <button data-p="1">1</button><button data-p="2" class="on">2</button>
-        <button data-p="3">3</button><button data-p="4">4</button>
+      <div class="stepper" role="group" aria-label="מספר אנשים">
+        <button type="button" id="pminus" aria-label="פחות אנשים">−</button>
+        <output id="pcount" aria-live="polite">2</output>
+        <button type="button" id="pplus" aria-label="יותר אנשים">+</button>
       </div>
       <button class="btn sm" id="findbtn">מצא מקומות</button>
     </div>
@@ -1088,12 +1093,29 @@
   });
 
   /* ---------------- best seats ---------------- */
+  var people=2;
+  function setPeople(n){
+    n=clamp(n,1,MAX_SEL); if(n===people) return; people=n;
+    document.getElementById('pcount').textContent=n;
+    document.getElementById('pminus').setAttribute('aria-disabled',n===1); document.getElementById('pplus').setAttribute('aria-disabled',n===MAX_SEL);
+    state.best=[]; clearFind(); drawMap();
+  }
+  document.getElementById('pminus').onclick=function(){ setPeople(people-1); };
+  document.getElementById('pplus').onclick=function(){ setPeople(people+1); };
   var findKey=null; // selection that the find card / question refers to
   function selKey(g){ return (g||state.selected).map(function(s){return s.r+'-'+s.c;}).sort().join(); }
   function clearFind(){ findKey=null; document.getElementById('findres').textContent=''; }
   document.getElementById('findbtn').onclick=function(){
-    var n=+document.querySelector('#peopleseg .on').dataset.p, best=findBest(n), res=document.getElementById('findres');
-    if(!best.length){ state.best=best; findKey=null; res.textContent='לא נמצא רצף פנוי של '+n+' מקומות צמודים.'; drawMap(); return; }
+    var n=people, best=findBest(n), res=document.getElementById('findres');
+    if(!best.length){ // never pick fewer silently: say so and offer the largest group that fits
+      state.best=[]; findKey=selKey(); drawMap();
+      var k=n-1; while(k>0&&!findBest(k).length) k--;
+      var msg='אין באולם הזה '+(n===1?'מקום פנוי':n+' מקומות פנויים צמודים באותה שורה')+'.'+(k?' הכמות הגדולה ביותר שנכנסת: '+k+'.':'');
+      res.innerHTML='<div class="findask" role="group" aria-label="לא נמצאו מקומות"><span>'+msg+'</span>'+(k?'<button type="button" class="btn sm" id="findless">'+(k===1?'מצא מקום אחד':'מצא '+k+' מקומות')+'</button>':'')+'</div>';
+      announce(msg);
+      if(k) document.getElementById('findless').onclick=function(){ setPeople(k); document.getElementById('findbtn').click(); };
+      return;
+    }
     if(!state.selected.length){ applyFind(n,best); return; }
     // never overwrite an existing selection without asking
     var shown=state.best, hadCard=shown.length>0&&selKey(shown)===selKey();
@@ -1123,17 +1145,18 @@
     document.getElementById('findres').innerHTML='<div class="findcard"><div><div class="s">שורה '+g[0].rowNum+' · '+foundSeats(g)+'</div><div class="t">'+foundScore(g)+' · '+(g.length>1?'סומנו כנבחרים':'סומן כנבחר')+'</div></div><button type="button" class="btn sm" id="findview" aria-label="מבט מהמושב: שורה '+mid.rowNum+' מושב '+mid.seatNum+'">מבט מהמושב</button></div>';
     document.getElementById('findview').onclick=function(){ enterView(mid); };
   }
+  // best free run of n neighbours in one row by average score; a taken seat, a wheelchair place or a gap breaks the run
   function findBest(n){
-    var byRow={}, best=null, bestScore=-1;
+    var byRow={}, best=null, bestScore=-1, bestOff=0;
     geo.seats.forEach(function(s){(byRow[s.r]=byRow[s.r]||[]).push(s);});
     Object.keys(byRow).forEach(function(r){
       var row=byRow[r].slice().sort(function(a,b){return a.c-b.c;});
       for(var i=0;i<=row.length-n;i++){
         var grp=row.slice(i,i+n), ok=true;
-        for(var j=0;j<n;j++){ if(grp[j].wheel||j>0&&grp[j].c!==grp[j-1].c+1){ok=false;break;} }
+        for(var j=0;j<n;j++){ if(grp[j].taken||grp[j].wheel||j>0&&grp[j].c!==grp[j-1].c+1){ok=false;break;} }
         if(!ok)continue;
-        var sum=grp.reduce(function(a,s){return a+scoreOf(s).score;},0)/n - Math.abs(grp.reduce(function(a,s){return a+s.x;},0)/n)*0.01;
-        if(sum>bestScore){bestScore=sum;best=grp;}
+        var sum=grp.reduce(function(a,s){return a+scoreOf(s).score;},0)/n, off=Math.abs(grp.reduce(function(a,s){return a+s.x;},0)/n);
+        if(sum>bestScore+1e-6||(sum>bestScore-1e-6&&off<bestOff-1e-6)){bestScore=sum;bestOff=off;best=grp;} // equal scores: closer to the middle
       }
     });
     return best||[];
@@ -1187,7 +1210,7 @@
     updateSelUI();
     wake();
   });
-  document.getElementById('peopleseg').addEventListener('click',function(e){ if(e.target.tagName!=='BUTTON')return; [].forEach.call(this.children,function(b){b.classList.remove('on');}); e.target.classList.add('on'); state.best=[]; clearFind(); drawMap(); });
+
   document.getElementById('heatsw').onclick=function(){ var on=this.getAttribute('aria-pressed')==='true'; this.setAttribute('aria-pressed',(!on).toString()); state.heat=!on; document.getElementById('heatleg').style.display=state.heat?'inline':'none'; state.heatFade=performance.now(); drawMap(); wake(); };
 
   function showDims(){ var H=geo.H, cols=H.rowCols, mn=Math.min.apply(0,cols), mx=Math.max.apply(0,cols); document.getElementById('dims').innerHTML='מסך '+H.screenW+'×'+H.screenH+' מ׳ · שורה ראשונה '+H.firstRow+' מ׳ מהמסך · מרווח שורות '+H.rowGap+' מ׳ · '+geo.rows+' שורות · '+mn+'–'+mx+' מושבים בשורה · 2 מקומות נגישים'; }
@@ -1242,7 +1265,8 @@
   };
   window.__state=function(){ return { hall:state.hall, view:state.view, count:state.selected.length, selected:state.selected.map(function(s){return s.rowNum+'-'+s.seatNum;}), last:state.last?state.last.rowNum+'-'+state.last.seatNum:null, viewed:state.sel?state.sel.rowNum+'-'+state.sel.seatNum:null, gapWarn:gapWarning(), hallAz:+hall.az.toFixed(3), hallEl:+hall.el.toFixed(3), hallR:+hall.radius.toFixed(2) }; };
   window.__toggle=function(rn,sn){ var s=geo.seats.filter(function(x){return x.rowNum===rn&&x.seatNum===sn;})[0]; if(s){ toggleSeat(s);} };
-  window.__find=function(n){ document.querySelector('#peopleseg [data-p="'+n+'"]').click(); document.getElementById('findbtn').click(); };
+  window.__taken=function(l){ geo.seats.forEach(function(s){ s.taken=l.indexOf(s.rowNum+'-'+s.seatNum)>=0; }); }; // test only: the hall is empty by default
+  window.__find=function(n){ setPeople(n); document.getElementById('findbtn').click(); };
   window.__3d=function(){ document.querySelector('#viewseg [data-v="3d"]').click(); };
   window.__2d=function(){ document.querySelector('#viewseg [data-v="2d"]').click(); };
   window.__nav=function(d){ gotoView(d); };
