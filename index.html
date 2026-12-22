@@ -102,7 +102,7 @@
   .findcard{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;text-align:start;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
   .stepper{display:inline-flex;direction:ltr;align-items:center;gap:4px;background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:3px}
   .stepper button{width:44px;height:44px;border:0;border-radius:50%;background:var(--accent);color:#fff;font-size:24px;font-weight:700;line-height:1;cursor:pointer;touch-action:manipulation}
-  .stepper button[aria-disabled=true]{opacity:.35;cursor:not-allowed}
+  .stepper button:disabled{opacity:.35;cursor:not-allowed}
   .stepper output{min-width:44px;text-align:center;font-size:20px;font-weight:700;color:var(--txt)}
   .findcard .s{font-size:14px;font-weight:700;color:var(--txt)}.findcard .t{font-size:12px;margin-top:2px}
 </style>
@@ -1094,12 +1094,18 @@
 
   /* ---------------- best seats ---------------- */
   var people=2;
+  function syncStepper(){ // a button at its limit is really disabled; keyboard focus moves to the other one
+    var m=document.getElementById('pminus'), p=document.getElementById('pplus'), f=document.activeElement;
+    m.disabled=people<=1; p.disabled=people>=MAX_SEL;
+    if(f===m&&m.disabled) p.focus({preventScroll:true}); if(f===p&&p.disabled) m.focus({preventScroll:true});
+  }
   function setPeople(n){
     n=clamp(n,1,MAX_SEL); if(n===people) return; people=n;
     document.getElementById('pcount').textContent=n;
-    document.getElementById('pminus').setAttribute('aria-disabled',n===1); document.getElementById('pplus').setAttribute('aria-disabled',n===MAX_SEL);
+    syncStepper();
     state.best=[]; clearFind(); drawMap();
   }
+  syncStepper();
   document.getElementById('pminus').onclick=function(){ setPeople(people-1); };
   document.getElementById('pplus').onclick=function(){ setPeople(people+1); };
   var findKey=null; // selection that the find card / question refers to
@@ -1254,26 +1260,6 @@
     view.addEventListener('mousedown',function(e){dn(e.clientX,e.clientY);}); window.addEventListener('mousemove',function(e){mv(e.clientX,e.clientY);}); window.addEventListener('mouseup',up);
     view.addEventListener('touchstart',function(e){var t=e.touches[0];dn(t.clientX,t.clientY);},{passive:true}); view.addEventListener('touchmove',function(e){var t=e.touches[0];mv(t.clientX,t.clientY);e.preventDefault();},{passive:false}); view.addEventListener('touchend',up); view.addEventListener('touchcancel',up);
   })();
-
-  /* ---------------- self test / helpers ---------------- */
-  window.__test=function(){
-    var out={}; ['regular','giant','vip'].forEach(function(k){ var g=build(k); var ss=g.seats.map(function(s){ var save=geo; geo=g; var v=scoreOf(s).score; geo=save; return v; }); out[k]={total:g.seats.length, rows:g.rows, over95:ss.filter(function(v){return v>=95;}).length, under10:ss.filter(function(v){return v<10;}).length}; });
-    var save=geo; geo=build('regular');
-    function f(rn,sn){return geo.seats.filter(function(s){return s.rowNum===rn&&s.seatNum===sn;})[0];}
-    out.table=[['ש1 אמצע',f(1,7)],['ש1 פינה',f(1,1)],['אמצע',f(6,9)],['אחורי פינה',f(12,1)]].map(function(p){var m=metrics(p[1]);return {seat:p[0],center:+m.distCenter.toFixed(1),straight:+m.straight.toFixed(1),angle:+m.angle.toFixed(1),score:Math.round(scoreOf(p[1]).score)};});
-    geo=save; return out;
-  };
-  window.__state=function(){ return { hall:state.hall, view:state.view, count:state.selected.length, selected:state.selected.map(function(s){return s.rowNum+'-'+s.seatNum;}), last:state.last?state.last.rowNum+'-'+state.last.seatNum:null, viewed:state.sel?state.sel.rowNum+'-'+state.sel.seatNum:null, gapWarn:gapWarning(), hallAz:+hall.az.toFixed(3), hallEl:+hall.el.toFixed(3), hallR:+hall.radius.toFixed(2) }; };
-  window.__toggle=function(rn,sn){ var s=geo.seats.filter(function(x){return x.rowNum===rn&&x.seatNum===sn;})[0]; if(s){ toggleSeat(s);} };
-  window.__taken=function(l){ geo.seats.forEach(function(s){ s.taken=l.indexOf(s.rowNum+'-'+s.seatNum)>=0; }); }; // test only: the hall is empty by default
-  window.__find=function(n){ setPeople(n); document.getElementById('findbtn').click(); };
-  window.__3d=function(){ document.querySelector('#viewseg [data-v="3d"]').click(); };
-  window.__2d=function(){ document.querySelector('#viewseg [data-v="2d"]').click(); };
-  window.__nav=function(d){ gotoView(d); };
-  window.__back=function(){ document.getElementById('backbtn').onclick(); };
-  window.__hall=function(k){ document.querySelector('#hallseg [data-h="'+k+'"]').click(); };
-  window.__wheels=function(){ return geo.seats.filter(function(s){return s.wheel;}).map(function(s){return s.rowNum+'-'+s.seatNum;}); };
-  window.__rowCols=function(){ return geo.H.rowCols.slice(); };
 
   /* ---------------- init ---------------- */
   hallDefaults(); showDims(); updateSelUI(); drawMap(); sizeHall(); sizeBar();
